@@ -108,6 +108,11 @@
   .chat-area::-webkit-scrollbar-track { background: transparent; }
   .chat-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
 
+.bubble.notification {
+    border-color: rgba(245,158,11,0.4);
+    background: rgba(245,158,11,0.05);
+    color: var(--warn);
+}
   .message {
     display: flex;
     flex-direction: column;
@@ -377,6 +382,10 @@
     document.getElementById('statusText').textContent = 'connected';
   });
 
+  socket.on('notification', (data) => {
+    addSystemMessage(data.text, 'notification');
+  });
+
   socket.on('disconnect', () => {
     document.getElementById('statusText').textContent = 'disconnected';
   });
@@ -447,6 +456,11 @@ if (data.type === 'stream_end') {
         sendBtn.disabled = false;
         return;
     }
+
+  if (data.type === 'notification') {
+    addSystemMessage(data.text, 'notification');
+    return;
+}
 
     if (data.type === 'confirm') {
       pendingConfirm = data;

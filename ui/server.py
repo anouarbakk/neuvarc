@@ -5,6 +5,33 @@ import os
 import json
 import requests
 import threading
+import glob
+import time
+
+def watch_triggers():
+    print("🔍 Trigger watcher started")
+    seen = set()
+    while True:
+        try:
+            triggers = glob.glob('/tmp/novarc_trigger_*')
+            if triggers:
+                print(f"Found triggers: {triggers}")
+            for trigger in triggers:
+                if trigger not in seen:
+                    seen.add(trigger)
+                    with open(trigger, 'r') as f:
+                        message = f.read().strip()
+                    task_name = os.path.basename(trigger).replace('novarc_trigger_', '')
+                    print(f"Emitting notification for {task_name}")
+                    socketio.emit('notification', {
+                        'type': 'notification',
+                        'text': f"🔔 Background task triggered: {task_name}\n{message}"
+                    })
+                    os.remove(trigger)
+                    seen.discard(trigger)
+        except Exception as e:
+            print(f"Watcher error: {e}")
+        time.sleep(5)
 
 sys.path.append(os.path.expanduser("~/neuvarc"))
 from supervisor.supervisor import run, is_conversational, answer_conversational, query_model, parse_output, validate, execute, build_rollback, get_action_tier
@@ -210,5 +237,11 @@ def handle_confirm(data):
     else:
         emit('response', {'type': 'error', 'text': 'Action cancelled'})
 
+def start_watcher():
+    watcher_thread = threading.Thread(target=watch_triggers)
+    watcher_thread.daemon = True
+    watcher_thread.start()
+
 if __name__ == '__main__':
+    start_watcher()
     socketio.run(app, host='0.0.0.0', port=5000, debug=False)
