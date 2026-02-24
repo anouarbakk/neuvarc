@@ -233,7 +233,10 @@ CONVERSATIONAL_TRIGGERS = [
     "what happened", "remind me", "summary", "what can you",
     "who are you", "what are you", "help", "how do you",
     "what is your", "introduce yourself", "capabilities",
-    "what do you do", "how can you"
+    "what do you do", "how can you", "what s consuming",
+    "what is consuming", "suggest", "recommend", "optimise",
+    "optimize", "why is", "how much", "what s using",
+    "what is using", "explain", "analyse", "analyze"
 ]
 
 def is_conversational(user_input):

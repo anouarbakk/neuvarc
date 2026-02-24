@@ -7,6 +7,23 @@ import requests
 import threading
 import glob
 import time
+import subprocess
+
+def get_system_snapshot():
+    try:
+        mem = open('/proc/meminfo').read()
+        cpu = open('/proc/loadavg').read()
+        
+        # Top 5 memory consuming processes
+        result = subprocess.run(
+            ['ps', 'aux', '--sort=-%mem', '--no-headers'],
+            capture_output=True, text=True
+        )
+        top_procs = '\n'.join(result.stdout.strip().split('\n')[:5])
+        
+        return f"Memory info:\n{mem[:300]}\nLoad average: {cpu}\nTop processes by RAM:\n{top_procs}"
+    except:
+        return ""
 
 def watch_triggers():
     print("🔍 Trigger watcher started")
@@ -91,10 +108,16 @@ def query_model_stream(prompt, system_prompt, sid):
         return None
 
 def answer_stream(user_input, context, sid):
-    full_prompt = f"{context}\n\nUser question: {user_input}"
+    system_keywords = ['ram', 'memory', 'cpu', 'process', 'consuming', 'using', 'slow', 'optimis', 'optimiz', 'performance']
+    
+    extra = ""
+    if any(k in user_input.lower() for k in system_keywords):
+        extra = f"\nCurrent system state:\n{get_system_snapshot()}"
+    
+    full_prompt = f"{context}{extra}\n\nUser question: {user_input}"
     system = """You are Neuvarc, an AI-native OS agent built on Arch Linux.
-You can manage files, monitor system resources, run background tasks, remember actions and undo them.
-You are fast, private and run locally. Be concise and friendly."""
+You have access to real system data provided above. Use it to give specific, accurate answers.
+Be concise and actionable. If you can see which processes are using RAM, name them specifically."""
     query_model_stream(full_prompt, system, sid)
 
 @socketio.on('message')
