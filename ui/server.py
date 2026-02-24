@@ -75,6 +75,24 @@ def handle_message(data):
         emit('response', {'type': 'assistant', 'text': answer})
         return
 
+    # Short circuit URL actions without hitting the model
+    url_triggers = ['open ', 'go to ', 'navigate to ', 'launch ']
+    url_map = {
+        'youtube': 'https://youtube.com',
+        'github': 'https://github.com',
+        'google': 'https://google.com',
+        'google maps': 'https://maps.google.com',
+        'reddit': 'https://reddit.com',
+        'twitter': 'https://twitter.com',
+        'x.com': 'https://x.com',
+    }
+    if any(user_input.lower().startswith(t) for t in url_triggers):
+        target = user_input.lower().split(' ', 1)[1].strip()
+        url = url_map.get(target, f'https://{target}' if '.' in target else f'https://www.google.com/search?q={target}')
+        emit('response', {'type': 'open_url', 'text': f'Opening {url}', 'url': url})
+        return
+
+
     # Action
     context = build_context(limit=5)
     raw = query_model(user_input, context)
@@ -93,14 +111,11 @@ def handle_message(data):
         result = execute(parsed)
         rollback = build_rollback(parsed)
         log_action(user_input, parsed.get('task_class'), action, path, parsed.get('parameters', {}), result, 'completed', rollback)
-        emit('response', {'type': 'success', 'text': result, 'action': action, 'path': path, 'tier': tier})
-    else:
-        emit('response', {
-            'type': 'confirm',
-            'text': f'I\'m about to {action} on {path}. Confirm?',
-            'parsed': parsed,
-            'original': user_input
-        })
+        if action == 'open_url':
+            url = parsed.get('parameters', {}).get('url', path)
+            emit('response', {'type': 'open_url', 'text': f'Opening {url}', 'url': url})
+        else:
+            emit('response', {'type': 'success', 'text': result, 'action': action, 'path': path, 'tier': tier})
 
 @socketio.on('confirm')
 def handle_confirm(data):

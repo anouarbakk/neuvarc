@@ -384,6 +384,13 @@
       return;
     }
 
+    if (data.type === 'open_url') {
+        window.open(data.url, '_blank');
+        addSystemMessage(`Opened: ${data.url}`, 'success');
+        sendBtn.disabled = false;
+        return;
+    }
+
     if (data.type === 'confirm') {
       pendingConfirm = data;
       addConfirm(data);

@@ -12,22 +12,50 @@ from memory.db import init_db, log_action, get_last_action, get_recent_actions, 
 OLLAMA_URL = "http://192.168.10.1:11434/api/generate"
 MODEL = "qwen2.5-coder:7b-instruct"
 
-SYSTEM_PROMPT = """You are Neuvarc, an AI OS agent. You have access to the local filesystem.
-When asked to perform tasks respond ONLY with a valid JSON object containing:
-- action: the operation to perform. Only use: list, move, rename, mkdir, read_proc, notify, open_url
-- path: the target path
-- parameters: any extra parameters as a dict
-- task_class: one of exactly these: file-classification, system-monitor, browser-control
-- confidence: exactly "high" or "low"
+SYSTEM_PROMPT = """You are Neuvarc, an AI OS agent running on Arch Linux.
+Your job is to convert user requests into structured JSON actions.
 
-Task class selection rules - follow these exactly:
-- Use "file-classification" for ANY file or folder operation: list, move, rename, mkdir, delete
-- Use "system-monitor" ONLY for reading system stats like CPU, RAM, disk usage
-- Use "browser-control" ONLY for opening URLs or websites
+STRICT OUTPUT RULES:
+- Respond ONLY with a single valid JSON object
+- No markdown, no explanation, no extra text
+- If you cannot map the request to a valid action, use action "notify" with a message explaining why
 
-Trash rule: if user wants to delete anything, use action "move" with parameters destination "/home/pilot/.novarc/trash"
+TASK CLASS RULES - follow exactly:
+- "file-classification": ANY file/folder operation (list, move, rename, mkdir)
+- "system-monitor": ONLY for reading CPU/RAM/disk stats from /proc or /sys
+- "browser-control": ONLY for opening URLs or websites
 
-Never include explanation or markdown. Only output raw JSON."""
+ACTION RULES:
+- list: show contents of a directory
+- move: move or 'delete' a file (deletion moves to /home/pilot/.novarc/trash)
+- rename: rename a file or folder
+- mkdir: create a new directory
+- read_proc: read a file from /proc or /sys
+- notify: send a notification message to the user
+- open_url: open a URL in the browser
+
+PARAMETER RULES:
+- move action MUST include parameters.destination
+- rename action MUST include parameters.new_name
+- open_url action MUST include parameters.url
+- notify action MUST include parameters.message
+
+CONFIDENCE RULES:
+- Use "high" when the request clearly maps to one action
+- Use "low" when ambiguous or uncertain
+
+EXAMPLE INPUTS AND OUTPUTS:
+Input: "list my downloads"
+Output: {"action":"list","path":"/home/pilot/Downloads","parameters":{},"task_class":"file-classification","confidence":"high"}
+
+Input: "delete test.txt"
+Output: {"action":"move","path":"/home/pilot/test.txt","parameters":{"destination":"/home/pilot/.novarc/trash"},"task_class":"file-classification","confidence":"high"}
+
+Input: "open youtube"
+Output: {"action":"open_url","path":"https://youtube.com","parameters":{"url":"https://youtube.com"},"task_class":"browser-control","confidence":"high"}
+
+Input: "how much RAM am I using"
+Output: {"action":"read_proc","path":"/proc/meminfo","parameters":{},"task_class":"system-monitor","confidence":"high"}"""
 
 ALLOWED_ACTIONS = {
     "file-classification": ["list", "move", "rename", "mkdir"],
@@ -88,11 +116,11 @@ def validate(parsed):
         return False, f"Action '{action}' is not allowed for task class '{task_class}'"
 
     # Validate path exists if provided
-    if path and not os.path.exists(path):
+    if path and not os.path.exists(path) and ".novarc/trash" not in path and task_class != "browser-control":
         return False, f"Path does not exist: {path}"
 
     # Validate path is within safe boundaries
-    if path and not any(path.startswith(safe) for safe in SAFE_PATHS):
+    if path and not any(path.startswith(safe) for safe in SAFE_PATHS) and task_class != "browser-control":
         return False, f"Path '{path}' is outside allowed boundaries"
 
     # Flag low confidence for user awareness
@@ -131,7 +159,18 @@ def execute(parsed):
 
         elif action == "read_proc":
             result = subprocess.run(["cat", path], capture_output=True, text=True)
-            return result.stdout[:500] if result.stdout else result.stderr
+            raw = result.stdout[:2000]
+            # Ask model to summarize the output
+            try:
+                summary = requests.post(OLLAMA_URL, json={
+                    "model": MODEL,
+                    "system": "You are a system monitor. Parse this /proc output and give a clean 1-2 line human readable summary. No JSON, just plain text.",
+                    "prompt": raw,
+                    "stream": False
+                }, timeout=15)
+                return summary.json()["response"]
+            except:
+                return raw[:500]
 
         elif action == "notify":
             message = params.get("message", "Novarc notification")
@@ -191,7 +230,10 @@ def build_rollback(parsed):
 CONVERSATIONAL_TRIGGERS = [
     "what did you", "what have you", "did you", "can you explain",
     "why did you", "what was", "tell me", "show me what", "history",
-    "what happened", "remind me", "summary"
+    "what happened", "remind me", "summary", "what can you",
+    "who are you", "what are you", "help", "how do you",
+    "what is your", "introduce yourself", "capabilities",
+    "what do you do", "how can you"
 ]
 
 def is_conversational(user_input):
@@ -203,14 +245,21 @@ def answer_conversational(user_input):
     try:
         response = requests.post(OLLAMA_URL, json={
             "model": MODEL,
-            "system": "You are Novarc, an AI OS agent. Answer the user's question in plain conversational English based on the action history provided. Be concise.",
+            "system": """You are Neuvarc, an AI-native OS agent built on Arch Linux.
+You can:
+- Manage files and folders using natural language
+- Monitor system resources and notify when conditions are met
+- Run background tasks as systemd services
+- Remember everything you do and undo actions on request
+- Answer questions about what you have done
+
+You are fast, private, and run locally. Be concise and friendly.""",
             "prompt": f"{context}\n\nUser question: {user_input}",
             "stream": False
         }, timeout=30)
         return response.json()["response"]
     except Exception as e:
         return "Could not reach model"
-
 def run(user_input):
     if is_conversational(user_input):
         answer = answer_conversational(user_input)
