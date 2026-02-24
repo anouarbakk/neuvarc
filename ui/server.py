@@ -4,6 +4,8 @@ import sys
 import os
 import json
 import requests
+import threading
+
 sys.path.append(os.path.expanduser("~/neuvarc"))
 from supervisor.supervisor import run, is_conversational, answer_conversational, query_model, parse_output, validate, execute, build_rollback, get_action_tier
 from memory.db import init_db, log_action, get_last_action, get_recent_actions, build_context
@@ -34,7 +36,6 @@ def history():
 def tasks():
     return jsonify(list_tasks())
 
-#streaming
 def query_model_stream(prompt, system_prompt, sid):
     try:
         response = requests.post(OLLAMA_URL, json={
@@ -72,17 +73,18 @@ You are fast, private and run locally. Be concise and friendly."""
 @socketio.on('message')
 def handle_message(data):
     user_input = data.get('message', '').strip()
-    sid=request.sid
+    sid = request.sid
     if not user_input:
         return
 
     emit('response', {'type': 'thinking', 'text': '...'})
-    
-    # conversational - use streaming
+
+    # Conversational - use streaming
     if is_conversational(user_input):
         context = build_context(limit=5)
         answer_stream(user_input, context, sid)
         return
+
     # Undo
     if user_input.lower() in ['undo', 'undo that']:
         last = get_last_action()
@@ -107,18 +109,12 @@ def handle_message(data):
         stopwords = ['notify', 'me', 'when', 'watch', 'monitor', 'the', 'a', 'an', 'is', 'are']
         task_name = '_'.join([w for w in words if w not in stopwords])[:30]
         task_name = ''.join(c for c in task_name if c.isalnum() or c == '_')
-        emit('response', {'type': 'thinking', 'text': f'Generating background task script...'})
+        emit('response', {'type': 'thinking', 'text': 'Generating background task script...'})
         success, message = register_task(task_name, user_input)
         emit('response', {'type': 'success' if success else 'error', 'text': message})
         return
 
-    # Conversational
-    if is_conversational(user_input):
-        answer = answer_conversational(user_input)
-        emit('response', {'type': 'assistant', 'text': answer})
-        return
-
-    # Short circuit URL actions without hitting the model
+    # Short circuit URL actions
     url_triggers = ['open ', 'go to ', 'navigate to ', 'launch ']
     url_map = {
         'youtube': 'https://youtube.com',
@@ -134,7 +130,6 @@ def handle_message(data):
         url = url_map.get(target, f'https://{target}' if '.' in target else f'https://www.google.com/search?q={target}')
         emit('response', {'type': 'open_url', 'text': f'Opening {url}', 'url': url})
         return
-
 
     # Action
     context = build_context(limit=5)
@@ -153,22 +148,65 @@ def handle_message(data):
     if tier == 'safe':
         result = execute(parsed)
         rollback = build_rollback(parsed)
-        log_action(user_input, parsed.get('task_class'), action, path, parsed.get('parameters', {}), result, 'completed', rollback)
+        log_action(user_input, parsed.get('task_class'), action, path, parsed.get('parameters', {}), result, 'completed', rollback, None)
         if action == 'open_url':
             url = parsed.get('parameters', {}).get('url', path)
             emit('response', {'type': 'open_url', 'text': f'Opening {url}', 'url': url})
         else:
             emit('response', {'type': 'success', 'text': result, 'action': action, 'path': path, 'tier': tier})
 
+    elif tier in ['moderate', 'dangerous']:
+        emit('response', {
+            'type': 'confirm',
+            'text': f"I'm about to {action} on {path}. Confirm?",
+            'parsed': parsed,
+            'original': user_input
+        })
+
 @socketio.on('confirm')
 def handle_confirm(data):
     if data.get('confirmed'):
+        sid = request.sid
         parsed = data.get('parsed')
         user_input = data.get('original')
-        result = execute(parsed)
-        rollback = build_rollback(parsed)
-        log_action(user_input, parsed.get('task_class'), parsed.get('action'), parsed.get('path', ''), parsed.get('parameters', {}), result, 'completed', rollback)
-        emit('response', {'type': 'success', 'text': result})
+
+        def execute_confirmed():
+            action = parsed.get('action')
+            tier = get_action_tier(action)
+            snapshot_name = None
+
+            if tier == 'dangerous':
+                socketio.emit('response', {'type': 'thinking', 'text': '📸 Taking BTRFS snapshot...'}, room=sid)
+                try:
+                    from supervisor.snapshots import take_snapshot, prune_snapshots
+                    snapshot_name, error = take_snapshot(action)
+                    if snapshot_name:
+                        socketio.emit('response', {
+                            'type': 'snapshot',
+                            'text': f"📸 Snapshot taken: {snapshot_name}\n💡 Say 'rollback' to revert your entire OS if anything goes wrong."
+                        }, room=sid)
+                    else:
+                        socketio.emit('response', {'type': 'assistant', 'text': f'⚠️ Snapshot skipped: {error}. Proceeding anyway.'}, room=sid)
+                        snapshot_name = None
+                except Exception as e:
+                    snapshot_name = None
+                    socketio.emit('response', {'type': 'assistant', 'text': '⚠️ Snapshot unavailable. Proceeding anyway.'}, room=sid)
+            
+            result = execute(parsed)
+            rollback = build_rollback(parsed)
+            log_action(user_input, parsed.get('task_class'), action, parsed.get('path', ''), parsed.get('parameters', {}), result, 'completed', rollback, snapshot_name)
+            socketio.emit('response', {'type': 'success', 'text': result}, room=sid)
+
+            if tier == 'dangerous':
+                try:
+                    from supervisor.snapshots import prune_snapshots
+                    prune_snapshots(keep=5)
+                except:
+                    pass
+
+        thread = threading.Thread(target=execute_confirmed)
+        thread.daemon = True
+        thread.start()
     else:
         emit('response', {'type': 'error', 'text': 'Action cancelled'})
 

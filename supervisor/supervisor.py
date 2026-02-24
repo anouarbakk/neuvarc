@@ -4,7 +4,7 @@ import os
 import requests
 import sys
 from tasks.registry import register_task, list_tasks, cancel_task
-
+from supervisor.snapshots import take_snapshot, prune_snapshots
 sys.path.append(os.path.expanduser("~/novarc"))
 from memory.db import init_db, log_action, get_last_action, get_recent_actions, build_context
 
@@ -302,10 +302,20 @@ def run(user_input):
     elif tier in ["moderate", "dangerous"]:
         confirm = input("Confirm action? (y/n): ").strip().lower()
         if confirm == "y":
+            # Take BTRFS snapshot before dangerous actions
+            if tier == "dangerous":
+                print(f"📸 Taking BTRFS snapshot before {action}...")
+                snapshot_name, error = take_snapshot(action)
+                if snapshot_name:
+                    print(f"✅ Snapshot taken: {snapshot_name}")
+                    print(f"💡 If anything goes wrong type 'rollback' to revert")
+                else:
+                    print(f"⚠️  Could not take snapshot: {error}")
             result = execute(parsed)
             rollback = build_rollback(parsed)
-            log_action(user_input, parsed.get("task_class"), action, path, parsed.get("parameters", {}), result, "completed", rollback)
+            log_action(user_input, parsed.get("task_class"), action, path, parsed.get("parameters", {}), result, "completed", rollback, snapshot_name if tier == "dangerous" else None)
             print(f"✅ Done: {result}")
+            prune_snapshots(keep=5)
         else:
             log_action(user_input, parsed.get("task_class"), action, path, parsed.get("parameters", {}), "cancelled by user", "cancelled", None)
             print("❌ Action cancelled by user")

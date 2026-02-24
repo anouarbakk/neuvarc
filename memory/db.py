@@ -21,17 +21,18 @@ def init_db():
         status TEXT,
         rollback_action TEXT,
         rollback_path TEXT,
-        rollback_parameters TEXT
+        rollback_parameters TEXT,
+        snapshot TEXT
     )''')
     conn.commit()
     conn.close()
 
-def log_action(user_request, task_class, action, path, parameters, result, status, rollback=None):
+def log_action(user_request, task_class, action, path, parameters, result, status, rollback=None, snapshot=None):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute('''INSERT INTO actions 
-        (timestamp, user_request, task_class, action, path, parameters, result, status, rollback_action, rollback_path, rollback_parameters)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        (timestamp, user_request, task_class, action, path, parameters, result, status, rollback_action, rollback_path, rollback_parameters, snapshot)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
         (
             datetime.now().isoformat(),
             user_request,
@@ -43,7 +44,8 @@ def log_action(user_request, task_class, action, path, parameters, result, statu
             status,
             rollback.get("action") if rollback else None,
             rollback.get("path") if rollback else None,
-            json.dumps(rollback.get("parameters", {})) if rollback else None
+            json.dumps(rollback.get("parameters", {})) if rollback else None,
+            snapshot
         )
     )
     conn.commit()
