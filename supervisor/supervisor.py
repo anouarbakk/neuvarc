@@ -5,12 +5,13 @@ import requests
 import sys
 from tasks.registry import register_task, list_tasks, cancel_task
 from supervisor.snapshots import take_snapshot, prune_snapshots
-sys.path.append(os.path.expanduser("~/novarc"))
+sys.path.append(os.path.expanduser("~/neuvarc"))
+sys.path.insert(0, os.path.expanduser("~/neuvarc"))
 from memory.db import init_db, log_action, get_last_action, get_recent_actions, build_context
+import config as cfg
 
-
-OLLAMA_URL = "http://192.168.10.1:11434/api/generate"
-MODEL = "qwen2.5-coder:7b-instruct"
+OLLAMA_URL = cfg.ollama_url()
+MODEL = cfg.model()
 
 SYSTEM_PROMPT = """You are Neuvarc, an AI OS agent running on Arch Linux.
 Your job is to convert user requests into structured JSON actions.
@@ -68,9 +69,7 @@ BLOCKED_ACTIONS = [
     "chmod", "chown", "dd", "mkfs", "format"
 ]
 
-SAFE_PATHS = [
-    "/home", "/tmp", "/proc", "/sys", "/home/pilot/.novarc/trash"
-]
+SAFE_PATHS = cfg.safe_paths()
 
 def query_model(prompt, context=""):
     try:

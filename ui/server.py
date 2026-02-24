@@ -1,7 +1,9 @@
-from flask import Flask, render_template, request, jsonify
-from flask_socketio import SocketIO, emit
 import sys
 import os
+sys.path.insert(0, os.path.expanduser("~/neuvarc"))
+import config as cfg
+from flask import Flask, render_template, request, jsonify
+from flask_socketio import SocketIO, emit
 import json
 import requests
 import threading
@@ -267,4 +269,4 @@ def start_watcher():
 
 if __name__ == '__main__':
     start_watcher()
-    socketio.run(app, host='0.0.0.0', port=5000, debug=False)
+    socketio.run(app, host=cfg.ui_host(), port=cfg.ui_port(), debug=False)

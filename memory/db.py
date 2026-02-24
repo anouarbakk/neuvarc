@@ -2,8 +2,9 @@ import sqlite3
 import json
 import os
 from datetime import datetime
+import config as cfg
 
-DB_PATH = os.path.expanduser("~/.novarc/memory.db")
+DB_PATH = os.path.expanduser(cfg.get("memory", "db_path", "~/.novarc/memory.db"))
 
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)

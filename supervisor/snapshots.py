@@ -2,8 +2,11 @@ import os
 import btrfsutil
 import subprocess
 from datetime import datetime
+import sys
+sys.path.insert(0, os.path.expanduser("~/neuvarc"))
+import config as cfg
 
-SNAPSHOTS_DIR = "/.snapshots"
+SNAPSHOTS_DIR = cfg.snapshots_dir()
 
 def is_btrfs(path="/"):
     try:
@@ -48,7 +51,9 @@ def delete_snapshot(snapshot_name):
     except:
         return False
 
-def prune_snapshots(keep=5):
+def prune_snapshots(keep=None):
+    if keep is None:
+        keep = cfg.snapshots_keep()
     snapshots = list_snapshots()
     if len(snapshots) <= keep:
         return

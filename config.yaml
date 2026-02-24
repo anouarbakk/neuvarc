@@ -1,0 +1,39 @@
+# Neuvarc Configuration
+ollama:
+  host: "192.168.10.1"
+  port: 11434
+  model: "qwen2.5-coder:7b-instruct"
+  timeout: 30
+
+user:
+  name: "pilot"
+  home: "/home/pilot"
+  trash: "/home/pilot/.novarc/trash"
+
+snapshots:
+  enabled: true
+  keep: 5
+  directory: "/.snapshots"
+
+cloud:
+  enabled: false
+  provider: "anthropic"
+  model: "claude-3-5-haiku-20241022"
+  api_key: ""
+  escalate_on_low_confidence: true
+
+ui:
+  port: 5000
+  host: "0.0.0.0"
+  stream: true
+
+memory:
+  context_limit: 5
+  db_path: "~/.novarc/memory.db"
+
+supervisor:
+  safe_paths:
+    - "/home"
+    - "/tmp"
+    - "/proc"
+    - "/sys"
