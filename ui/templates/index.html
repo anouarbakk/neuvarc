@@ -378,8 +378,54 @@
   socket.on('response', (data) => {
     sendBtn.disabled = false;
     removeThinking();
+    if (data.type === 'stream_start') {
+        removeThinking();
+        const div = document.createElement('div');
+        div.className = 'message system';
+        div.id = 'streaming-msg';
+        div.innerHTML = `<div class="bubble" id="streaming-bubble"></div>`;
+        chatArea.appendChild(div);
+        sendBtn.disabled = true;
+        scrollBottom();
+        return;
+}
 
-    if (data.type === 'thinking') {
+if (data.type === 'stream_token') {
+    const bubble = document.getElementById('streaming-bubble');
+    if (bubble) {
+        bubble.textContent += data.token;
+        scrollBottom();
+    }
+    return;
+}if (data.type === 'stream_start') {
+    removeThinking();
+    const div = document.createElement('div');
+    div.className = 'message system';
+    div.id = 'streaming-msg';
+    div.innerHTML = `<div class="bubble" id="streaming-bubble"></div>`;
+    chatArea.appendChild(div);
+    sendBtn.disabled = true;
+    scrollBottom();
+    return;
+}
+
+if (data.type === 'stream_token') {
+    const bubble = document.getElementById('streaming-bubble');
+    if (bubble) {
+        bubble.textContent += data.token;
+        scrollBottom();
+    }
+    return;
+}
+if (data.type === 'stream_end') {
+    const msg = document.getElementById('streaming-msg');
+    if (msg) msg.removeAttribute('id');
+    const bubble = document.getElementById('streaming-bubble');
+    if (bubble) bubble.removeAttribute('id');
+    sendBtn.disabled = false;
+    scrollBottom();
+    return;
+}    if (data.type === 'thinking') {
       addThinking(data.text);
       return;
     }

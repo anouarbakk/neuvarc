@@ -2,17 +2,19 @@ from flask import Flask, render_template, request, jsonify
 from flask_socketio import SocketIO, emit
 import sys
 import os
-sys.path.append(os.path.expanduser("~/novarc"))
-
+import json
+import requests
+sys.path.append(os.path.expanduser("~/neuvarc"))
 from supervisor.supervisor import run, is_conversational, answer_conversational, query_model, parse_output, validate, execute, build_rollback, get_action_tier
 from memory.db import init_db, log_action, get_last_action, get_recent_actions, build_context
 from tasks.registry import register_task, list_tasks, cancel_task
-import json
+
+OLLAMA_URL = "http://192.168.10.1:11434/api/generate"
+MODEL = "qwen2.5-coder:7b-instruct"
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'novarc'
+app.config['SECRET_KEY'] = 'neuvarc'
 socketio = SocketIO(app, cors_allowed_origins="*")
-
 init_db()
 
 @app.route('/')
@@ -32,14 +34,55 @@ def history():
 def tasks():
     return jsonify(list_tasks())
 
+#streaming
+def query_model_stream(prompt, system_prompt, sid):
+    try:
+        response = requests.post(OLLAMA_URL, json={
+            "model": MODEL,
+            "system": system_prompt,
+            "prompt": prompt,
+            "stream": True
+        }, stream=True, timeout=60)
+
+        full_response = ""
+        socketio.emit('response', {'type': 'stream_start'}, room=sid)
+
+        for line in response.iter_lines():
+            if line:
+                chunk = json.loads(line)
+                token = chunk.get("response", "")
+                full_response += token
+                socketio.emit('response', {'type': 'stream_token', 'token': token}, room=sid)
+                if chunk.get("done"):
+                    break
+
+        socketio.emit('response', {'type': 'stream_end'}, room=sid)
+        return full_response
+    except Exception as e:
+        socketio.emit('response', {'type': 'error', 'text': str(e)}, room=sid)
+        return None
+
+def answer_stream(user_input, context, sid):
+    full_prompt = f"{context}\n\nUser question: {user_input}"
+    system = """You are Neuvarc, an AI-native OS agent built on Arch Linux.
+You can manage files, monitor system resources, run background tasks, remember actions and undo them.
+You are fast, private and run locally. Be concise and friendly."""
+    query_model_stream(full_prompt, system, sid)
+
 @socketio.on('message')
 def handle_message(data):
     user_input = data.get('message', '').strip()
+    sid=request.sid
     if not user_input:
         return
 
     emit('response', {'type': 'thinking', 'text': '...'})
-
+    
+    # conversational - use streaming
+    if is_conversational(user_input):
+        context = build_context(limit=5)
+        answer_stream(user_input, context, sid)
+        return
     # Undo
     if user_input.lower() in ['undo', 'undo that']:
         last = get_last_action()
