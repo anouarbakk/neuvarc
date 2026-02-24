@@ -3,6 +3,7 @@ import subprocess
 import os
 import requests
 import sys
+from tasks.registry import register_task, list_tasks, cancel_task
 
 sys.path.append(os.path.expanduser("~/novarc"))
 from memory.db import init_db, log_action, get_last_action, get_recent_actions, build_context
@@ -289,6 +290,25 @@ if __name__ == "__main__":
                 rows = get_recent_actions()
                 for row in rows:
                     print(f"[{row[0]}] {row[1]} | {row[3]} | {row[4]} | {row[8]}")
+            elif user_input.lower().startswith("watch ") or "notify me when" in user_input.lower() or "monitor " in user_input.lower():
+                words = user_input.lower().split()
+                stopwords = ["notify", "me", "when", "watch", "monitor", "the", "a", "an", "is", "are"]
+                task_name = "_".join([w for w in words if w not in stopwords])[:30]
+                task_name = ''.join(c for c in task_name if c.isalnum() or c == '_')
+                success, message = register_task(task_name, user_input)
+                print(f"{'✅' if success else '❌'} {message}")
+
+            elif user_input.lower() == "list tasks":
+                tasks = list_tasks()
+                if not tasks:
+                    print("No background tasks running")
+                for t in tasks:
+                    print(f"[{t['name']}] {t['request']} | {t['status']} | created: {t['created']}")
+
+            elif user_input.lower().startswith("cancel task "):
+                task_name = user_input.lower().replace("cancel task ", "").strip()
+                result = cancel_task(task_name)
+                print(f"✅ {result}")
             else:
                 run(user_input)
         except KeyboardInterrupt:
