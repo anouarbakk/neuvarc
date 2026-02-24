@@ -67,7 +67,7 @@ A supported model pulled in Ollama (recommended: qwen2.5-coder:7b-instruct or qw
 
 Installation
 bash# Clone the repo
-git clone https://github.com/yourusername/neuvarc.git
+git clone https://github.com/anouarbakk/neuvarc.git
 cd neuvarc
 
 # Create virtual environment
