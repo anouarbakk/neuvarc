@@ -1,0 +1,296 @@
+import json
+import subprocess
+import os
+import requests
+import sys
+
+sys.path.append(os.path.expanduser("~/novarc"))
+from memory.db import init_db, log_action, get_last_action, get_recent_actions, build_context
+
+
+OLLAMA_URL = "http://192.168.10.1:11434/api/generate"
+MODEL = "qwen2.5-coder:7b-instruct"
+
+SYSTEM_PROMPT = """You are Neuvarc, an AI OS agent. You have access to the local filesystem.
+When asked to perform tasks respond ONLY with a valid JSON object containing:
+- action: the operation to perform. Only use: list, move, rename, mkdir, read_proc, notify, open_url
+- path: the target path
+- parameters: any extra parameters as a dict
+- task_class: one of exactly these: file-classification, system-monitor, browser-control
+- confidence: exactly "high" or "low"
+
+Task class selection rules - follow these exactly:
+- Use "file-classification" for ANY file or folder operation: list, move, rename, mkdir, delete
+- Use "system-monitor" ONLY for reading system stats like CPU, RAM, disk usage
+- Use "browser-control" ONLY for opening URLs or websites
+
+Trash rule: if user wants to delete anything, use action "move" with parameters destination "/home/pilot/.novarc/trash"
+
+Never include explanation or markdown. Only output raw JSON."""
+
+ALLOWED_ACTIONS = {
+    "file-classification": ["list", "move", "rename", "mkdir"],
+    "system-monitor": ["read_proc", "notify"],
+    "browser-control": ["open_url"]
+}
+
+BLOCKED_ACTIONS = [
+    "delete", "rm", "rmdir", "shred", "unlink",
+    "chmod", "chown", "dd", "mkfs", "format"
+]
+
+SAFE_PATHS = [
+    "/home", "/tmp", "/proc", "/sys", "/home/pilot/.novarc/trash"
+]
+
+def query_model(prompt, context=""):
+    try:
+        full_prompt = f"{context}\n\nUser request: {prompt}" if context else prompt
+        response = requests.post(OLLAMA_URL, json={
+            "model": MODEL,
+            "system": SYSTEM_PROMPT,
+            "prompt": full_prompt,
+            "stream": False
+        }, timeout=30)
+        return response.json()["response"]
+    except Exception as e:
+        return None
+
+def parse_output(raw):
+    if not raw:
+        return None
+    try:
+        clean = raw.strip().replace("```json", "").replace("```", "").strip()
+        return json.loads(clean)
+    except json.JSONDecodeError:
+        return None
+
+def validate(parsed):
+    if not parsed:
+        return False, "Could not parse model output"
+
+    action = parsed.get("action")
+    task_class = parsed.get("task_class")
+    path = parsed.get("path", "")
+    confidence = parsed.get("confidence", "low")
+
+    # Hard blocked actions - never execute regardless of model output
+    if action in BLOCKED_ACTIONS:
+        return False, f"Action '{action}' is permanently blocked for safety"
+
+    # Validate task class exists
+    if task_class not in ALLOWED_ACTIONS:
+        return False, f"Unknown task class: {task_class}"
+
+    # Validate action is allowed for this task class
+    if action not in ALLOWED_ACTIONS[task_class]:
+        return False, f"Action '{action}' is not allowed for task class '{task_class}'"
+
+    # Validate path exists if provided
+    if path and not os.path.exists(path):
+        return False, f"Path does not exist: {path}"
+
+    # Validate path is within safe boundaries
+    if path and not any(path.startswith(safe) for safe in SAFE_PATHS):
+        return False, f"Path '{path}' is outside allowed boundaries"
+
+    # Flag low confidence for user awareness
+    if confidence == "low":
+        print("⚠️  Model has low confidence in this action")
+
+    return True, "OK"
+
+def execute(parsed):
+    action = parsed["action"]
+    path = parsed.get("path", "")
+    params = parsed.get("parameters", {})
+
+    try:
+        if action == "list":
+            result = subprocess.run(["ls", "-lh", path], capture_output=True, text=True)
+            return result.stdout if result.stdout else result.stderr
+
+        elif action == "move":
+            dest = params.get("destination")
+            if not dest:
+                return "Error: no destination provided"
+            result = subprocess.run(["mv", path, dest], capture_output=True, text=True)
+            return f"Moved {path} to {dest}" if result.returncode == 0 else result.stderr
+
+        elif action == "rename":
+            dest = params.get("new_name")
+            if not dest:
+                return "Error: no new name provided"
+            result = subprocess.run(["mv", path, dest], capture_output=True, text=True)
+            return f"Renamed {path} to {dest}" if result.returncode == 0 else result.stderr
+
+        elif action == "mkdir":
+            result = subprocess.run(["mkdir", "-p", path], capture_output=True, text=True)
+            return f"Created directory {path}" if result.returncode == 0 else result.stderr
+
+        elif action == "read_proc":
+            result = subprocess.run(["cat", path], capture_output=True, text=True)
+            return result.stdout[:500] if result.stdout else result.stderr
+
+        elif action == "notify":
+            message = params.get("message", "Novarc notification")
+            subprocess.Popen(["notify-send", "Novarc", message])
+            return f"Notification sent: {message}"
+
+        elif action == "open_url":
+            url = params.get("url", path)
+            subprocess.Popen(["xdg-open", url])
+            return f"Opened: {url}"
+
+        else:
+            return f"Unknown action: {action}"
+
+    except Exception as e:
+        return f"Execution error: {str(e)}"
+
+def get_action_tier(action):
+    SAFE_ACTIONS = ["list", "read_proc", "notify"]
+    MODERATE_ACTIONS = ["mkdir", "open_url"]
+    DANGEROUS_ACTIONS = ["move", "rename"]
+
+    if action in SAFE_ACTIONS:
+        return "safe"
+    elif action in MODERATE_ACTIONS:
+        return "moderate"
+    elif action in DANGEROUS_ACTIONS:
+        return "dangerous"
+    return "unknown"
+
+def build_rollback(parsed):
+    action = parsed.get("action")
+    path = parsed.get("path", "")
+    params = parsed.get("parameters", {})
+
+    if action == "move":
+        dest = params.get("destination", "")
+        return {
+            "action": "move",
+            "path": dest,
+            "parameters": {"destination": path}
+        }
+    elif action == "mkdir":
+        return {
+            "action": "rmdir",
+            "path": path,
+            "parameters": {}
+        }
+    elif action == "rename":
+        return {
+            "action": "rename",
+            "path": params.get("new_name", ""),
+            "parameters": {"new_name": path}
+        }
+    return None
+
+CONVERSATIONAL_TRIGGERS = [
+    "what did you", "what have you", "did you", "can you explain",
+    "why did you", "what was", "tell me", "show me what", "history",
+    "what happened", "remind me", "summary"
+]
+
+def is_conversational(user_input):
+    lower = user_input.lower()
+    return any(trigger in lower for trigger in CONVERSATIONAL_TRIGGERS)
+
+def answer_conversational(user_input):
+    context = build_context(limit=5)
+    try:
+        response = requests.post(OLLAMA_URL, json={
+            "model": MODEL,
+            "system": "You are Novarc, an AI OS agent. Answer the user's question in plain conversational English based on the action history provided. Be concise.",
+            "prompt": f"{context}\n\nUser question: {user_input}",
+            "stream": False
+        }, timeout=30)
+        return response.json()["response"]
+    except Exception as e:
+        return "Could not reach model"
+
+def run(user_input):
+    if is_conversational(user_input):
+        answer = answer_conversational(user_input)
+        print(f"\n🤖 {answer}")
+        return
+
+    print(f"\nUser: {user_input}")
+
+    context = build_context(limit=5)
+    raw = query_model(user_input, context)
+    if not raw:
+        print("❌ Could not reach model. Check Ollama is running.")
+        return
+
+    parsed = parse_output(raw)
+    if not parsed:
+        print("❌ Could not parse model output. Try rephrasing.")
+        return
+
+    valid, reason = validate(parsed)
+    if not valid:
+        print(f"🛡️  Supervisor blocked: {reason}")
+        return
+
+    action = parsed["action"]
+    path = parsed.get("path", "")
+    tier = get_action_tier(action)
+
+    print(f"📋 Task class : {parsed.get('task_class')}")
+    print(f"⚡ Action     : {action}")
+    print(f"📁 Path       : {path}")
+    print(f"🔒 Tier       : {tier}")
+
+    if tier == "safe":
+        result = execute(parsed)
+        rollback = build_rollback(parsed)
+        log_action(user_input, parsed.get("task_class"), action, path, parsed.get("parameters", {}), result, "completed", rollback)
+        print(f"✅ Done: {result}")
+
+    elif tier in ["moderate", "dangerous"]:
+        confirm = input("Confirm action? (y/n): ").strip().lower()
+        if confirm == "y":
+            result = execute(parsed)
+            rollback = build_rollback(parsed)
+            log_action(user_input, parsed.get("task_class"), action, path, parsed.get("parameters", {}), result, "completed", rollback)
+            print(f"✅ Done: {result}")
+        else:
+            log_action(user_input, parsed.get("task_class"), action, path, parsed.get("parameters", {}), "cancelled by user", "cancelled", None)
+            print("❌ Action cancelled by user")
+
+if __name__ == "__main__":
+    init_db()
+    print("🚀 Novarc Supervisor started")
+    print("Type your command in natural language. Ctrl+C to exit.\n")
+    while True:
+        try:
+            user_input = input("> ").strip()
+            if not user_input:
+                continue
+            if user_input.lower() in ["undo", "undo that"]:
+                last = get_last_action()
+                if not last:
+                    print("Nothing to undo")
+                    continue
+                print(f"↩️  Undoing: {last[2]}")
+                rollback = {
+                    "action": last[9],
+                    "path": last[10],
+                    "parameters": json.loads(last[11]) if last[11] else {}
+                }
+                if rollback["action"]:
+                    result = execute(rollback)
+                    print(f"✅ Undone: {result}")
+                else:
+                    print("This action cannot be undone")
+            elif user_input.lower() == "history":
+                rows = get_recent_actions()
+                for row in rows:
+                    print(f"[{row[0]}] {row[1]} | {row[3]} | {row[4]} | {row[8]}")
+            else:
+                run(user_input)
+        except KeyboardInterrupt:
+            print("\n\nNovarc stopped.")
+            break
