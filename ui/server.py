@@ -57,6 +57,8 @@ from supervisor.supervisor import run, is_conversational, answer_conversational,
 from supervisor.supervisor import intercept_misrouted_disk_query, intercept_misrouted_file_open
 from memory.db import init_db, log_action, get_last_action, get_recent_actions, build_context
 from tasks.registry import register_task, list_tasks, cancel_task
+from anomaly.daemon import init_daemon, start_daemon, run_scan_once
+from anomaly.db import update_anomaly_status, get_recent_anomalies
 
 OLLAMA_URL = "http://192.168.10.1:11434/api/generate"
 MODEL = "qwen2.5-coder:7b-instruct"
@@ -65,6 +67,7 @@ app = Flask(__name__)
 app.config['SECRET_KEY'] = 'neuvarc'
 socketio = SocketIO(app, cors_allowed_origins="*")
 init_db()
+init_daemon(socketio)
 
 @app.route('/')
 def index():
@@ -82,6 +85,73 @@ def history():
 @app.route('/api/tasks')
 def tasks():
     return jsonify(list_tasks())
+
+@app.route('/api/anomalies')
+def anomalies_history():
+    rows = get_recent_anomalies(20)
+    return jsonify([{
+        "id": r[0], "timestamp": r[1], "source": r[2], "severity": r[3],
+        "title": r[4], "explanation": r[5], "impact": r[6],
+        "fix_summary": r[7], "status": r[9]
+    } for r in rows])
+
+@socketio.on('scan_anomalies')
+def handle_scan_anomalies():
+    """On-demand anomaly scan triggered by user."""
+    sid = request.sid
+    socketio.emit('response', {'type': 'thinking', 'text': '🔍 Scanning for anomalies...'}, room=sid)
+    reports = run_scan_once()
+    if not reports:
+        socketio.emit('response', {'type': 'success', 'text': '✅ No anomalies detected — system looks healthy.'}, room=sid)
+        return
+    for report in reports:
+        socketio.emit('anomaly', report, room=sid)
+
+@socketio.on('anomaly_action')
+def handle_anomaly_action(data):
+    """Execute the proposed fix for an anomaly after user approval."""
+    sid = request.sid
+    anomaly_id = data.get('anomaly_id')
+    fix_action = data.get('fix_action')
+
+    if not fix_action:
+        emit('response', {'type': 'error', 'text': 'No fix action provided'})
+        return
+
+    update_anomaly_status(anomaly_id, 'executing')
+
+    parsed = fix_action if isinstance(fix_action, dict) else json.loads(fix_action)
+    valid, reason = validate(parsed)
+    if not valid:
+        emit('response', {'type': 'error', 'text': f'Fix blocked by supervisor: {reason}'})
+        update_anomaly_status(anomaly_id, 'detected')
+        return
+
+    action = parsed.get('action')
+    tier = get_action_tier(action)
+    snapshot_name = None
+
+    def execute_fix():
+        nonlocal snapshot_name
+        if tier == 'dangerous':
+            socketio.emit('response', {'type': 'thinking', 'text': '📸 Taking BTRFS snapshot...'}, room=sid)
+            try:
+                from supervisor.snapshots import take_snapshot, prune_snapshots
+                snapshot_name, error = take_snapshot(action)
+                if snapshot_name:
+                    socketio.emit('response', {'type': 'snapshot',
+                        'text': f'📸 Snapshot taken: {snapshot_name}'}, room=sid)
+            except Exception:
+                pass
+
+        result = execute(parsed)
+        log_action(f"[anomaly fix #{anomaly_id}]", parsed.get('task_class'), action,
+                   parsed.get('path', ''), parsed.get('parameters', {}),
+                   result, 'completed', None, snapshot_name)
+        update_anomaly_status(anomaly_id, 'resolved')
+        socketio.emit('response', {'type': 'success', 'text': f'✅ Fix applied: {result}'}, room=sid)
+
+    threading.Thread(target=execute_fix, daemon=True).start()
 
 def query_model_stream(prompt, system_prompt, sid):
     try:
@@ -171,6 +241,34 @@ def handle_message(data):
         return
 
     emit('response', {'type': 'thinking', 'text': '...'})
+
+    # History — intercept before intent classifier so it reads from DB not model memory
+    if user_input.lower() in ['history', 'show history', 'what have you done', 'recent actions']:
+        rows = get_recent_actions(10)
+        if not rows:
+            emit('response', {'type': 'success', 'text': 'No actions in history yet.'})
+            return
+        lines = []
+        for r in reversed(rows):
+            ts = r[1][:19].replace('T', ' ')
+            action = r[4] or '—'
+            path = r[5] or ''
+            status = r[8] or ''
+            user_req = r[2] or ''
+            short_path = os.path.basename(path.rstrip('/')) or path
+            lines.append(f"[{ts}] {action} {short_path} — \"{user_req}\" ({status})")
+        emit('response', {'type': 'success', 'text': '\n'.join(lines)})
+        return
+
+    # Anomaly scan — check first before intent classifier so it never misroutes
+    anomaly_triggers = [
+        'check for anomal', 'scan system', 'scan for anomal',
+        'any anomal', 'system health', 'health check', 'diagnose system',
+        'anything wrong', 'system status', 'check system'
+    ]
+    if any(t in user_input.lower() for t in anomaly_triggers):
+        handle_scan_anomalies()
+        return
 
     # Conversational - use streaming
     if is_conversational(user_input):
@@ -321,6 +419,7 @@ def handle_open_file_launch(data):
     emit('response', {'type': 'success', 'text': result})
 
 
+@socketio.on('confirm')
 def handle_confirm(data):
     if data.get('confirmed'):
         sid = request.sid
@@ -374,4 +473,5 @@ def start_watcher():
 
 if __name__ == '__main__':
     start_watcher()
+    start_daemon()
     socketio.run(app, host=cfg.ui_host(), port=cfg.ui_port(), debug=False)

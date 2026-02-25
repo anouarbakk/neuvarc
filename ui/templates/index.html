@@ -359,6 +359,111 @@
     color: var(--accent);
     background: rgba(0,229,255,0.05);
   }
+
+  /* ── Anomaly cards ─────────────────────────────────────────────────────── */
+  .anomaly-card {
+    background: var(--surface);
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 13px;
+    border-left: 3px solid var(--muted);
+  }
+
+  .anomaly-card.severity-medium   { border-left-color: var(--warn); }
+  .anomaly-card.severity-high     { border-left-color: #f97316; }
+  .anomaly-card.severity-critical { border-left-color: var(--error); }
+  .anomaly-card.severity-low      { border-left-color: var(--success); }
+
+  .anomaly-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .anomaly-badge {
+    padding: 2px 10px;
+    border-radius: 20px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .badge-low      { background: rgba(16,185,129,0.15);  color: var(--success); }
+  .badge-medium   { background: rgba(245,158,11,0.15);  color: var(--warn); }
+  .badge-high     { background: rgba(249,115,22,0.15);  color: #f97316; }
+  .badge-critical { background: rgba(239,68,68,0.15);   color: var(--error); }
+
+  .anomaly-source {
+    font-size: 10px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+
+  .anomaly-title {
+    font-weight: 600;
+    color: var(--text);
+    font-size: 13px;
+  }
+
+  .anomaly-section {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .anomaly-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--muted);
+  }
+
+  .anomaly-content {
+    font-size: 12px;
+    color: var(--text);
+    line-height: 1.5;
+  }
+
+  .anomaly-fix {
+    background: rgba(0,229,255,0.04);
+    border: 1px solid rgba(0,229,255,0.15);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+
+  .anomaly-fix .anomaly-content {
+    color: var(--accent);
+  }
+
+  .anomaly-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .btn-fix {
+    background: linear-gradient(135deg, #f97316, var(--error));
+    color: white;
+    font-size: 11px;
+    padding: 6px 16px;
+  }
+
+  .btn-fix:hover { filter: brightness(1.1); transform: translateY(-1px); }
+
+  .btn-dismiss {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    padding: 6px 16px;
+  }
+
+  .btn-dismiss:hover { color: var(--text); border-color: var(--muted); }
 </style>
 </head>
 <body>
@@ -377,7 +482,7 @@
     <p>Your AI OS is ready. Type a command in natural language or try one of these:</p>
     <div class="suggestions">
       <div class="suggestion" onclick="sendSuggestion(this)">list files in /home/pilot</div>
-      <div class="suggestion" onclick="sendSuggestion(this)">what did you do recently</div>
+      <div class="suggestion" onclick="sendSuggestion(this)">check for anomalies</div>
       <div class="suggestion" onclick="sendSuggestion(this)">notify me when disk usage exceeds 90%</div>
       <div class="suggestion" onclick="sendSuggestion(this)">undo</div>
     </div>
@@ -410,6 +515,11 @@
 
   socket.on('notification', (data) => {
     addSystemMessage(data.text, 'notification');
+  });
+
+  socket.on('anomaly', (data) => {
+    document.getElementById('welcome')?.remove();
+    addAnomalyCard(data);
   });
 
   socket.on('response', (data) => {
@@ -536,6 +646,73 @@
     `;
     chatArea.appendChild(div);
     scrollBottom();
+  }
+
+  function addAnomalyCard(data) {
+    const div = document.createElement('div');
+    div.className = 'message system';
+    const hasFix = data.fix_action && data.fix_action.action && data.fix_action.action !== 'null';
+    div.innerHTML = `
+      <div class="anomaly-card severity-${data.severity}">
+        <div class="anomaly-header">
+          <span class="anomaly-badge badge-${data.severity}">${data.severity}</span>
+          <span class="anomaly-source">${data.source}</span>
+        </div>
+        <div class="anomaly-title">⚠️ ${escapeHtml(data.title)}</div>
+
+        <div class="anomaly-section">
+          <div class="anomaly-label">Explanation</div>
+          <div class="anomaly-content">${escapeHtml(data.explanation)}</div>
+        </div>
+
+        <div class="anomaly-section">
+          <div class="anomaly-label">Impact</div>
+          <div class="anomaly-content">${escapeHtml(data.impact)}</div>
+        </div>
+
+        <div class="anomaly-section anomaly-fix">
+          <div class="anomaly-label">Proposed Fix</div>
+          <div class="anomaly-content">${escapeHtml(data.fix_summary)}</div>
+        </div>
+
+        ${hasFix ? `
+        <div class="anomaly-actions">
+          <button class="btn btn-fix" onclick="handleAnomalyFix(${data.id}, ${JSON.stringify(data.fix_action).replace(/"/g, '&quot;')}, this)">
+            ⚡ Execute Fix
+          </button>
+          <button class="btn btn-dismiss" onclick="dismissAnomaly(${data.id}, this)">
+            Dismiss
+          </button>
+        </div>` : `
+        <div class="anomaly-actions">
+          <button class="btn btn-dismiss" onclick="dismissAnomaly(${data.id}, this)">
+            Dismiss
+          </button>
+        </div>`}
+      </div>
+      <div class="meta">${new Date().toLocaleTimeString()}</div>
+    `;
+    chatArea.appendChild(div);
+    scrollBottom();
+  }
+
+  function handleAnomalyFix(anomalyId, fixAction, btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Executing...';
+    socket.emit('anomaly_action', {
+      anomaly_id: anomalyId,
+      fix_action: fixAction
+    });
+  }
+
+  function dismissAnomaly(anomalyId, btn) {
+    socket.emit('anomaly_action', {
+      anomaly_id: anomalyId,
+      fix_action: { action: 'notify', path: '', parameters: { message: 'Anomaly dismissed' }, task_class: 'system-monitor', confidence: 'high' }
+    });
+    btn.closest('.message').style.opacity = '0.4';
+    btn.disabled = true;
+    btn.textContent = 'Dismissed';
   }
 
   function addFileChoice(data) {
