@@ -36,12 +36,14 @@ ACTION RULES:
 - mkdir: create a new directory
 - read_proc: read a file from /proc or /sys — ONLY for CPU usage, RAM/memory stats, kernel parameters. NEVER use for disk space questions.
 - disk_usage: ALWAYS use this for disk space, storage, free space, drive capacity, how full a partition is. NEVER use read_proc for these.
+- top_processes: ALWAYS use this for questions about processes, what is consuming CPU or RAM, what is running, what is slow, what is using the most resources. NEVER use read_proc for these.
 - notify: send a notification message to the user
 
 CRITICAL ROUTING RULES — these override everything else:
 - "disk space", "storage", "free space", "how full", "how much space", "drive", "partition" → ALWAYS disk_usage
 - "RAM", "memory", "CPU", "processor", "swap" → ALWAYS read_proc
-- NEVER use read_proc to answer disk space questions
+- "process", "processes", "consuming", "using the most", "what is running", "slow", "top", "ps" → ALWAYS top_processes
+- NEVER use read_proc to answer disk space or process questions
 - NEVER use disk_usage to answer RAM or CPU questions
 - open_url: open a URL in the browser
 - chat: respond conversationally to user input
@@ -93,11 +95,23 @@ Input: "how full is my disk"
 Output: {"action":"disk_usage","path":"/","parameters":{},"task_class":"system-monitor","confidence":"high"}
 
 Input: "storage space"
-Output: {"action":"disk_usage","path":"/","parameters":{},"task_class":"system-monitor","confidence":"high"}"""
+Output: {"action":"disk_usage","path":"/","parameters":{},"task_class":"system-monitor","confidence":"high"}
+
+Input: "what is consuming my CPU"
+Output: {"action":"top_processes","path":"","parameters":{"sort_by":"cpu"},"task_class":"system-monitor","confidence":"high"}
+
+Input: "what is using the most RAM"
+Output: {"action":"top_processes","path":"","parameters":{"sort_by":"ram"},"task_class":"system-monitor","confidence":"high"}
+
+Input: "what processes are running"
+Output: {"action":"top_processes","path":"","parameters":{"sort_by":"cpu"},"task_class":"system-monitor","confidence":"high"}
+
+Input: "what is slowing my system down"
+Output: {"action":"top_processes","path":"","parameters":{"sort_by":"cpu"},"task_class":"system-monitor","confidence":"high"}"""
 
 ALLOWED_ACTIONS = {
     "file-classification": ["list", "move", "rename", "mkdir"],
-    "system-monitor": ["read_proc", "disk_usage", "notify"],
+    "system-monitor": ["read_proc", "disk_usage", "top_processes", "notify"],
     "browser-control": ["open_url"]
 }
 
@@ -174,6 +188,11 @@ DISK_KEYWORDS = [
     "how full", "how much space", "ssd", "hdd", "filesystem"
 ]
 
+PROCESS_KEYWORDS = [
+    "process", "processes", "consuming", "using the most", "what is running",
+    "what's running", "slow", "top process", "ps aux", "killing", "hogging"
+]
+
 def intercept_misrouted_disk_query(user_input: str, parsed: dict) -> dict:
     """
     Safety net: if the model routes an obvious disk space question to read_proc,
@@ -184,6 +203,17 @@ def intercept_misrouted_disk_query(user_input: str, parsed: dict) -> dict:
         return parsed  # nothing to fix
 
     lower = user_input.lower()
+
+    if any(kw in lower for kw in PROCESS_KEYWORDS):
+        print("🔀 Intercepted: rerouting process query from read_proc → top_processes")
+        return {
+            "action": "top_processes",
+            "path": "",
+            "parameters": {"sort_by": "ram" if "ram" in lower or "memory" in lower else "cpu"},
+            "task_class": "system-monitor",
+            "confidence": "high"
+        }
+
     if any(kw in lower for kw in DISK_KEYWORDS):
         print("🔀 Intercepted: rerouting disk space query from read_proc → disk_usage")
         return {
@@ -251,7 +281,7 @@ def is_action_viable(parsed):
     if action == "notify" and not parsed.get("parameters", {}).get("message"):
         return False
 
-    if path and task_class != "browser-control" and action != "disk_usage" and ".novarc/trash" not in path:
+    if path and task_class != "browser-control" and action not in ("disk_usage", "top_processes") and ".novarc/trash" not in path:
         if not os.path.exists(path):
             return False
         if not any(path.startswith(safe) for safe in SAFE_PATHS):
@@ -349,6 +379,26 @@ def execute(parsed):
             except:
                 return raw[:500]
 
+        elif action == "top_processes":
+            sort_by = params.get("sort_by", "cpu")
+            sort_flag = "-%cpu" if sort_by == "cpu" else "-%mem"
+            result = subprocess.run(
+                ["ps", "aux", f"--sort={sort_flag}"],
+                capture_output=True, text=True
+            )
+            # Take top 10 lines (header + 9 processes) to keep it concise
+            raw = "\n".join(result.stdout.splitlines()[:10])
+            try:
+                summary = requests.post(OLLAMA_URL, json={
+                    "model": MODEL,
+                    "system": "You are a system monitor. Parse this ps output and give a clean human readable summary of the top resource-consuming processes. List the top 5 by name, PID, and usage percentage. No JSON, just plain text.",
+                    "prompt": raw,
+                    "stream": False
+                }, timeout=15)
+                return summary.json()["response"]
+            except:
+                return raw
+
         elif action == "disk_usage":
             # Use the path from the model (defaults to "/" if not set) so the
             # user can ask about specific partitions like /home.
@@ -387,7 +437,7 @@ def execute(parsed):
         return f"Execution error: {str(e)}"
 
 def get_action_tier(action):
-    SAFE_ACTIONS = ["list", "read_proc", "disk_usage", "notify"]
+    SAFE_ACTIONS = ["list", "read_proc", "disk_usage", "top_processes", "notify"]
     MODERATE_ACTIONS = ["mkdir", "open_url"]
     DANGEROUS_ACTIONS = ["move", "rename"]
 
