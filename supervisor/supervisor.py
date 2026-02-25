@@ -22,7 +22,7 @@ STRICT OUTPUT RULES:
 - If you cannot map the request to a valid action, use action "notify" with a message explaining why
 
 TASK CLASS RULES - follow exactly:
-- "file-classification": ANY file/folder operation (list, move, rename, mkdir)
+- "file-classification": ANY file/folder operation (list, move, rename, mkdir, open a file or folder)
 - "system-monitor": ONLY for reading CPU/RAM/disk stats from /proc or /sys
 - "browser-control": ONLY for opening URLs or websites
 - "chat": ONLY for general conversation or answering questions
@@ -31,6 +31,7 @@ TASK CLASS RULES - follow exactly:
 
 ACTION RULES:
 - list: show contents of a directory
+- open_file: open a file or folder with its default application using xdg-open
 - move: move or 'delete' a file (deletion moves to /home/pilot/.novarc/trash)
 - rename: rename a file or folder
 - mkdir: create a new directory
@@ -63,6 +64,26 @@ CONFIDENCE RULES:
 EXAMPLE INPUTS AND OUTPUTS:
 Input: "list my downloads"
 Output: {"action":"list","path":"/home/pilot/Downloads","parameters":{},"task_class":"file-classification","confidence":"high"}
+
+Input: "open my downloads folder"
+Output: {"action":"open_file","path":"/home/pilot/Downloads","parameters":{},"task_class":"file-classification","confidence":"high"}
+
+Input: "open resume.pdf"
+Output: {"action":"open_file","path":"/home/pilot/resume.pdf","parameters":{},"task_class":"file-classification","confidence":"high"}
+
+Input: "open the neuvarc config"
+Output: {"action":"open_file","path":"/home/pilot/neuvarc/config.yaml","parameters":{},"task_class":"file-classification","confidence":"high"}
+
+Input: "open documents"
+Output: {"action":"open_file","path":"/home/pilot/Documents","parameters":{},"task_class":"file-classification","confidence":"high"}
+
+Input: "open file text.txt"
+Output: {"action":"open_file","path":"/home/pilot/file text.txt","parameters":{},"task_class":"file-classification","confidence":"high"}
+
+Input: "open notes.txt"
+Output: {"action":"open_file","path":"/home/pilot/notes.txt","parameters":{},"task_class":"file-classification","confidence":"high"}
+
+CRITICAL: open_file paths MUST start with /home/pilot/ and NEVER use https:// or http:// for local files.
 
 Input: "delete test.txt"
 Output: {"action":"move","path":"/home/pilot/test.txt","parameters":{"destination":"/home/pilot/.novarc/trash"},"task_class":"file-classification","confidence":"high"}
@@ -110,7 +131,7 @@ Input: "what is slowing my system down"
 Output: {"action":"top_processes","path":"","parameters":{"sort_by":"cpu"},"task_class":"system-monitor","confidence":"high"}"""
 
 ALLOWED_ACTIONS = {
-    "file-classification": ["list", "move", "rename", "mkdir"],
+    "file-classification": ["list", "open_file", "move", "rename", "mkdir"],
     "system-monitor": ["read_proc", "disk_usage", "top_processes", "notify"],
     "browser-control": ["open_url"]
 }
@@ -227,6 +248,50 @@ def intercept_misrouted_disk_query(user_input: str, parsed: dict) -> dict:
     return parsed
 
 
+def intercept_misrouted_file_open(user_input: str, parsed: dict) -> dict:
+    """
+    Safety net: if the model generates an open_url action with a local file path
+    (e.g. 'https://file text.txt' or 'file:///home/...'), correct it to open_file.
+    Small models frequently prepend https:// to file paths.
+    """
+    if parsed.get("action") != "open_url":
+        return parsed
+
+    url = parsed.get("parameters", {}).get("url", "") or parsed.get("path", "")
+
+    # Detect local file indicators
+    is_local = (
+        url.startswith("file://") or
+        url.startswith("/home") or
+        url.startswith("~/") or
+        url.startswith("https://file") or  # model hallucination pattern
+        url.startswith("https:///") or
+        not url.startswith("http")  # no scheme = likely a path
+    )
+
+    if is_local:
+        # Strip any bogus scheme the model added
+        clean_path = url
+        for prefix in ("https://file", "https://", "http://", "file:///", "file://"):
+            if clean_path.startswith(prefix):
+                clean_path = clean_path[len(prefix):]
+                break
+        # Ensure absolute path
+        if not clean_path.startswith("/"):
+            clean_path = os.path.join("/home/pilot", clean_path)
+        clean_path = os.path.normpath(clean_path)
+        print(f"🔀 Intercepted: rerouting open_url → open_file for local path: {clean_path}")
+        return {
+            "action": "open_file",
+            "path": clean_path,
+            "parameters": {},
+            "task_class": "file-classification",
+            "confidence": "high"
+        }
+
+    return parsed
+
+
 def query_model(prompt, context=""):
     try:
         full_prompt = f"{context}\n\nUser request: {prompt}" if context else prompt
@@ -330,6 +395,16 @@ def execute(parsed):
         if action == "list":
             result = subprocess.run(["ls", "-lh", path], capture_output=True, text=True)
             return result.stdout if result.stdout else result.stderr
+
+        elif action == "open_file":
+            if not path:
+                return "Error: no path provided"
+            if not os.path.exists(path):
+                return f"Error: '{path}' does not exist"
+            if not any(path.startswith(safe) for safe in SAFE_PATHS):
+                return f"Error: '{path}' is outside allowed boundaries"
+            subprocess.Popen(["xdg-open", path])
+            return f"Opened: {path}"
 
         elif action == "rename":
             dest = params.get("new_name")
@@ -437,7 +512,7 @@ def execute(parsed):
         return f"Execution error: {str(e)}"
 
 def get_action_tier(action):
-    SAFE_ACTIONS = ["list", "read_proc", "disk_usage", "top_processes", "notify"]
+    SAFE_ACTIONS = ["list", "read_proc", "disk_usage", "top_processes", "notify", "open_file"]
     MODERATE_ACTIONS = ["mkdir", "open_url"]
     DANGEROUS_ACTIONS = ["move", "rename"]
 
@@ -517,6 +592,7 @@ def run(user_input):
 
     # Correct model misrouting before validation
     parsed = intercept_misrouted_disk_query(user_input, parsed)
+    parsed = intercept_misrouted_file_open(user_input, parsed)
 
     valid, reason = validate(parsed)
     if not valid:

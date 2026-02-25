@@ -15,14 +15,14 @@ def get_system_snapshot():
     try:
         mem = open('/proc/meminfo').read()
         cpu = open('/proc/loadavg').read()
-        
+
         # Top 5 memory consuming processes
         result = subprocess.run(
             ['ps', 'aux', '--sort=-%mem', '--no-headers'],
             capture_output=True, text=True
         )
         top_procs = '\n'.join(result.stdout.strip().split('\n')[:5])
-        
+
         return f"Memory info:\n{mem[:300]}\nLoad average: {cpu}\nTop processes by RAM:\n{top_procs}"
     except:
         return ""
@@ -54,6 +54,7 @@ def watch_triggers():
 
 sys.path.append(os.path.expanduser("~/neuvarc"))
 from supervisor.supervisor import run, is_conversational, answer_conversational, query_model, parse_output, validate, execute, build_rollback, get_action_tier
+from supervisor.supervisor import intercept_misrouted_disk_query, intercept_misrouted_file_open
 from memory.db import init_db, log_action, get_last_action, get_recent_actions, build_context
 from tasks.registry import register_task, list_tasks, cancel_task
 
@@ -111,16 +112,56 @@ def query_model_stream(prompt, system_prompt, sid):
 
 def answer_stream(user_input, context, sid):
     system_keywords = ['ram', 'memory', 'cpu', 'process', 'consuming', 'using', 'slow', 'optimis', 'optimiz', 'performance']
-    
+
     extra = ""
     if any(k in user_input.lower() for k in system_keywords):
         extra = f"\nCurrent system state:\n{get_system_snapshot()}"
-    
+
     full_prompt = f"{context}{extra}\n\nUser question: {user_input}"
     system = """You are Neuvarc, an AI-native OS agent built on Arch Linux.
 You have access to real system data provided above. Use it to give specific, accurate answers.
 Be concise and actionable. If you can see which processes are using RAM, name them specifically."""
     query_model_stream(full_prompt, system, sid)
+
+def find_file(filename: str, search_root: str = "/home/pilot") -> str | None:
+    """
+    Search for a file by name under search_root.
+    Returns the first absolute path found, or None if not found.
+    Skips hidden directories and common noise dirs to stay fast.
+    """
+    skip_dirs = {'.git', '__pycache__', 'node_modules', '.cache', 'venv', '.venv'}
+    filename_lower = filename.lower()
+    try:
+        for dirpath, dirnames, filenames in os.walk(search_root):
+            # Prune dirs we don't want to descend into
+            dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+            for fname in filenames:
+                if fname.lower() == filename_lower:
+                    return os.path.join(dirpath, fname)
+    except PermissionError:
+        pass
+    return None
+
+
+def is_local_file_request(user_input: str) -> bool:
+    """
+    Returns True if the input is asking to open a local file or folder,
+    not a website or URL.
+    """
+    lower = user_input.lower()
+    # Known local file/folder indicators
+    local_indicators = [
+        '.txt', '.pdf', '.png', '.jpg', '.jpeg', '.mp4', '.mp3',
+        '.docx', '.xlsx', '.csv', '.py', '.yaml', '.yml', '.json',
+        '.sh', '.log', '.conf', '.md', 'folder', 'directory',
+        '/home', '~/', 'downloads', 'documents', 'desktop',
+        'pictures', 'videos', 'music', 'config', 'neuvarc'
+    ]
+    # If it contains a file extension or local path keyword, treat as local
+    if any(ind in lower for ind in local_indicators):
+        return True
+    # If it contains a dot but no spaces and looks like a domain, treat as URL
+    return False
 
 @socketio.on('message')
 def handle_message(data):
@@ -166,7 +207,7 @@ def handle_message(data):
         emit('response', {'type': 'success' if success else 'error', 'text': message})
         return
 
-    # Short circuit URL actions
+    # Short circuit URL actions — but NOT for local file requests
     url_triggers = ['open ', 'go to ', 'navigate to ', 'launch ']
     url_map = {
         'youtube': 'https://youtube.com',
@@ -177,16 +218,36 @@ def handle_message(data):
         'twitter': 'https://twitter.com',
         'x.com': 'https://x.com',
     }
-    if any(user_input.lower().startswith(t) for t in url_triggers):
+    if any(user_input.lower().startswith(t) for t in url_triggers) and not is_local_file_request(user_input):
         target = user_input.lower().split(' ', 1)[1].strip()
         url = url_map.get(target, f'https://{target}' if '.' in target else f'https://www.google.com/search?q={target}')
         emit('response', {'type': 'open_url', 'text': f'Opening {url}', 'url': url})
         return
 
-    # Action
+    # Action pipeline
     context = build_context(limit=5)
     raw = query_model(user_input, context)
     parsed = parse_output(raw)
+
+    # Apply supervisor intercepts (same as CLI run())
+    if parsed:
+        parsed = intercept_misrouted_disk_query(user_input, parsed)
+        parsed = intercept_misrouted_file_open(user_input, parsed)
+
+    # Fuzzy file resolution — if open_file path doesn't exist, search for it
+    if parsed and parsed.get('action') == 'open_file':
+        path_candidate = parsed.get('path', '')
+        if path_candidate and not os.path.exists(path_candidate):
+            # Extract just the filename in case model gave a wrong directory
+            filename = os.path.basename(path_candidate)
+            found = find_file(filename)
+            if found:
+                print(f"🔍 Fuzzy match: '{filename}' → {found}")
+                parsed['path'] = found
+            else:
+                emit('response', {'type': 'error', 'text': f"Could not find '{filename}' anywhere under /home/pilot"})
+                return
+
     valid, reason = validate(parsed)
 
     if not valid:
@@ -204,6 +265,15 @@ def handle_message(data):
         if action == 'open_url':
             url = parsed.get('parameters', {}).get('url', path)
             emit('response', {'type': 'open_url', 'text': f'Opening {url}', 'url': url})
+        elif action == 'open_file':
+            # Ask user whether to open in editor or view in UI
+            emit('response', {
+                'type': 'open_file_choice',
+                'text': f"How would you like to open {os.path.basename(path)}?",
+                'path': path,
+                'parsed': parsed,
+                'original': user_input
+            })
         else:
             emit('response', {'type': 'success', 'text': result, 'action': action, 'path': path, 'tier': tier})
 
@@ -215,7 +285,42 @@ def handle_message(data):
             'original': user_input
         })
 
-@socketio.on('confirm')
+@socketio.on('open_file_view')
+def handle_open_file_view(data):
+    """Serve file contents directly in the UI."""
+    path = data.get('path', '')
+    if not path or not os.path.exists(path):
+        emit('response', {'type': 'error', 'text': f"File not found: {path}"})
+        return
+    try:
+        with open(path, 'r', errors='replace') as f:
+            contents = f.read(10000)  # cap at 10k chars
+        truncated = len(contents) == 10000
+        text = f"📄 {os.path.basename(path)}\n\n{contents}"
+        if truncated:
+            text += "\n\n[truncated — file too large to display fully]"
+        emit('response', {'type': 'success', 'text': text})
+    except Exception as e:
+        emit('response', {'type': 'error', 'text': f"Could not read file: {str(e)}"})
+
+@socketio.on('open_file_launch')
+def handle_open_file_launch(data):
+    """Open file in the system text editor via xdg-open."""
+    path = data.get('path', '')
+    parsed = data.get('parsed')
+    user_input = data.get('original', '')
+    if not path or not os.path.exists(path):
+        emit('response', {'type': 'error', 'text': f"File not found: {path}"})
+        return
+    if not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+        emit('response', {'type': 'error', 'text': "⚠️ No display available — cannot open editor remotely. Use 'View in UI' instead."})
+        return
+    result = execute(parsed)
+    rollback = build_rollback(parsed)
+    log_action(user_input, parsed.get('task_class'), 'open_file', path, {}, result, 'completed', rollback, None)
+    emit('response', {'type': 'success', 'text': result})
+
+
 def handle_confirm(data):
     if data.get('confirmed'):
         sid = request.sid
@@ -243,7 +348,7 @@ def handle_confirm(data):
                 except Exception as e:
                     snapshot_name = None
                     socketio.emit('response', {'type': 'assistant', 'text': '⚠️ Snapshot unavailable. Proceeding anyway.'}, room=sid)
-            
+
             result = execute(parsed)
             rollback = build_rollback(parsed)
             log_action(user_input, parsed.get('task_class'), action, parsed.get('path', ''), parsed.get('parameters', {}), result, 'completed', rollback, snapshot_name)

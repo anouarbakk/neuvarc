@@ -33,7 +33,6 @@
     overflow: hidden;
   }
 
-  /* Animated background grid */
   body::before {
     content: '';
     position: fixed;
@@ -67,9 +66,7 @@
     text-shadow: 0 0 20px rgba(0,229,255,0.4);
   }
 
-  .logo span {
-    color: var(--text);
-  }
+  .logo span { color: var(--text); }
 
   .status {
     display: flex;
@@ -108,11 +105,6 @@
   .chat-area::-webkit-scrollbar-track { background: transparent; }
   .chat-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
 
-.bubble.notification {
-    border-color: rgba(245,158,11,0.4);
-    background: rgba(245,158,11,0.05);
-    color: var(--warn);
-}
   .message {
     display: flex;
     flex-direction: column;
@@ -153,6 +145,8 @@
   .bubble.success { border-color: rgba(16,185,129,0.3); }
   .bubble.error { border-color: rgba(239,68,68,0.3); color: var(--error); }
   .bubble.thinking { color: var(--muted); font-style: italic; }
+  .bubble.snapshot { border-color: rgba(0,229,255,0.3); color: var(--accent); font-size: 12px; }
+  .bubble.notification { border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.05); color: var(--warn); }
 
   .bubble pre {
     background: rgba(0,0,0,0.3);
@@ -162,6 +156,8 @@
     font-size: 12px;
     margin-top: 8px;
     border: 1px solid var(--border);
+    white-space: pre-wrap;
+    word-break: break-word;
   }
 
   .meta {
@@ -194,8 +190,29 @@
     font-size: 13px;
   }
 
-  .confirm-box .confirm-text {
-    color: var(--warn);
+  .confirm-box .confirm-text { color: var(--warn); }
+
+  /* File choice box — same structure as confirm but accent-coloured */
+  .file-choice-box {
+    background: var(--surface);
+    border: 1px solid var(--accent);
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 13px;
+  }
+
+  .file-choice-box .choice-text {
+    color: var(--accent);
+  }
+
+  .file-choice-box .choice-filename {
+    color: var(--text);
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
   }
 
   .confirm-actions {
@@ -220,6 +237,21 @@
   }
 
   .btn-confirm:hover { filter: brightness(1.1); transform: translateY(-1px); }
+
+  .btn-accent {
+    background: var(--accent);
+    color: var(--bg);
+  }
+
+  .btn-accent:hover { filter: brightness(1.1); transform: translateY(-1px); }
+
+  .btn-secondary {
+    background: rgba(124,58,237,0.2);
+    color: #a78bfa;
+    border: 1px solid rgba(124,58,237,0.4);
+  }
+
+  .btn-secondary:hover { background: rgba(124,58,237,0.3); transform: translateY(-1px); }
 
   .btn-cancel {
     background: transparent;
@@ -254,11 +286,7 @@
     box-shadow: 0 0 0 1px rgba(0,229,255,0.1);
   }
 
-  .prompt-symbol {
-    color: var(--accent);
-    font-size: 14px;
-    user-select: none;
-  }
+  .prompt-symbol { color: var(--accent); font-size: 14px; user-select: none; }
 
   #messageInput {
     flex: 1;
@@ -297,12 +325,6 @@
     color: var(--muted);
   }
 
-   .bubble.snapshot {
-    border-color: rgba(0,229,255,0.3);
-    color: var(--accent);
-    font-size: 12px;
-  }
-
   .welcome h2 {
     font-family: 'Syne', sans-serif;
     font-size: 32px;
@@ -312,7 +334,6 @@
   }
 
   .welcome h2 span { color: var(--accent); }
-
   .welcome p { font-size: 13px; line-height: 1.8; max-width: 400px; margin: 0 auto 24px; }
 
   .suggestions {
@@ -377,90 +398,72 @@
   const input = document.getElementById('messageInput');
   const sendBtn = document.getElementById('sendBtn');
   let pendingConfirm = null;
+  let pendingFileChoice = null;
 
   socket.on('connect', () => {
     document.getElementById('statusText').textContent = 'connected';
-  });
-
-  socket.on('notification', (data) => {
-    addSystemMessage(data.text, 'notification');
   });
 
   socket.on('disconnect', () => {
     document.getElementById('statusText').textContent = 'disconnected';
   });
 
+  socket.on('notification', (data) => {
+    addSystemMessage(data.text, 'notification');
+  });
+
   socket.on('response', (data) => {
     sendBtn.disabled = false;
     removeThinking();
+
     if (data.type === 'stream_start') {
-        removeThinking();
-        const div = document.createElement('div');
-        div.className = 'message system';
-        div.id = 'streaming-msg';
-        div.innerHTML = `<div class="bubble" id="streaming-bubble"></div>`;
-        chatArea.appendChild(div);
-        sendBtn.disabled = true;
-        scrollBottom();
-        return;
-}
-
-if (data.type === 'snapshot') {
-    addSystemMessage(data.text, 'snapshot');
-    return;
-}
-
-if (data.type === 'stream_token') {
-    const bubble = document.getElementById('streaming-bubble');
-    if (bubble) {
-        bubble.textContent += data.token;
-        scrollBottom();
+      removeThinking();
+      const div = document.createElement('div');
+      div.className = 'message system';
+      div.id = 'streaming-msg';
+      div.innerHTML = `<div class="bubble" id="streaming-bubble"></div>`;
+      chatArea.appendChild(div);
+      sendBtn.disabled = true;
+      scrollBottom();
+      return;
     }
-    return;
-}if (data.type === 'stream_start') {
-    removeThinking();
-    const div = document.createElement('div');
-    div.className = 'message system';
-    div.id = 'streaming-msg';
-    div.innerHTML = `<div class="bubble" id="streaming-bubble"></div>`;
-    chatArea.appendChild(div);
-    sendBtn.disabled = true;
-    scrollBottom();
-    return;
-}
 
-if (data.type === 'stream_token') {
-    const bubble = document.getElementById('streaming-bubble');
-    if (bubble) {
-        bubble.textContent += data.token;
-        scrollBottom();
+    if (data.type === 'stream_token') {
+      const bubble = document.getElementById('streaming-bubble');
+      if (bubble) { bubble.textContent += data.token; scrollBottom(); }
+      return;
     }
-    return;
-}
-if (data.type === 'stream_end') {
-    const msg = document.getElementById('streaming-msg');
-    if (msg) msg.removeAttribute('id');
-    const bubble = document.getElementById('streaming-bubble');
-    if (bubble) bubble.removeAttribute('id');
-    sendBtn.disabled = false;
-    scrollBottom();
-    return;
-}    if (data.type === 'thinking') {
+
+    if (data.type === 'stream_end') {
+      const msg = document.getElementById('streaming-msg');
+      if (msg) msg.removeAttribute('id');
+      const bubble = document.getElementById('streaming-bubble');
+      if (bubble) bubble.removeAttribute('id');
+      sendBtn.disabled = false;
+      scrollBottom();
+      return;
+    }
+
+    if (data.type === 'thinking') {
       addThinking(data.text);
       return;
     }
 
-    if (data.type === 'open_url') {
-        window.open(data.url, '_blank');
-        addSystemMessage(`Opened: ${data.url}`, 'success');
-        sendBtn.disabled = false;
-        return;
+    if (data.type === 'snapshot') {
+      addSystemMessage(data.text, 'snapshot');
+      return;
     }
 
-  if (data.type === 'notification') {
-    addSystemMessage(data.text, 'notification');
-    return;
-}
+    if (data.type === 'notification') {
+      addSystemMessage(data.text, 'notification');
+      return;
+    }
+
+    if (data.type === 'open_url') {
+      window.open(data.url, '_blank');
+      addSystemMessage(`Opened: ${data.url}`, 'success');
+      return;
+    }
 
     if (data.type === 'confirm') {
       pendingConfirm = data;
@@ -468,12 +471,17 @@ if (data.type === 'stream_end') {
       return;
     }
 
+    if (data.type === 'open_file_choice') {
+      pendingFileChoice = data;
+      addFileChoice(data);
+      return;
+    }
+
     addSystemMessage(data.text, data.type, data.action, data.tier);
   });
 
   function removeThinking() {
-    const t = document.querySelector('.thinking-msg');
-    if (t) t.remove();
+    document.querySelector('.thinking-msg')?.remove();
   }
 
   function addThinking(text) {
@@ -528,6 +536,40 @@ if (data.type === 'stream_end') {
     `;
     chatArea.appendChild(div);
     scrollBottom();
+  }
+
+  function addFileChoice(data) {
+    const filename = data.path.split('/').pop();
+    const div = document.createElement('div');
+    div.className = 'message system';
+    div.id = 'fileChoiceBox';
+    div.innerHTML = `
+      <div class="file-choice-box">
+        <div class="choice-text">📄 How would you like to open this file?</div>
+        <div class="choice-filename">${escapeHtml(data.path)}</div>
+        <div class="confirm-actions">
+          <button class="btn btn-accent" onclick="handleFileChoice('view')">View in UI</button>
+          <button class="btn btn-secondary" onclick="handleFileChoice('launch')">Open in Editor</button>
+          <button class="btn btn-cancel" onclick="handleFileChoice('cancel')">Cancel</button>
+        </div>
+      </div>
+    `;
+    chatArea.appendChild(div);
+    scrollBottom();
+  }
+
+  function handleFileChoice(choice) {
+    document.getElementById('fileChoiceBox')?.remove();
+    if (!pendingFileChoice) return;
+    const { path, parsed, original } = pendingFileChoice;
+    pendingFileChoice = null;
+
+    if (choice === 'view') {
+      socket.emit('open_file_view', { path });
+    } else if (choice === 'launch') {
+      socket.emit('open_file_launch', { path, parsed, original });
+    }
+    // cancel: do nothing
   }
 
   function handleConfirm(confirmed) {
