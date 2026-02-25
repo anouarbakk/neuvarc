@@ -3,9 +3,7 @@ import json
 import os
 from datetime import datetime
 import config as cfg
-
 DB_PATH = os.path.expanduser(cfg.get("memory", "db_path", "~/.novarc/memory.db"))
-
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
@@ -27,11 +25,10 @@ def init_db():
     )''')
     conn.commit()
     conn.close()
-
 def log_action(user_request, task_class, action, path, parameters, result, status, rollback=None, snapshot=None):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute('''INSERT INTO actions 
+    c.execute('''INSERT INTO actions
         (timestamp, user_request, task_class, action, path, parameters, result, status, rollback_action, rollback_path, rollback_parameters, snapshot)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
         (
@@ -51,7 +48,6 @@ def log_action(user_request, task_class, action, path, parameters, result, statu
     )
     conn.commit()
     conn.close()
-
 def get_last_action():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -59,7 +55,6 @@ def get_last_action():
     row = c.fetchone()
     conn.close()
     return row
-
 def get_recent_actions(limit=10):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -67,7 +62,6 @@ def get_recent_actions(limit=10):
     rows = c.fetchall()
     conn.close()
     return rows
-
 def get_action_by_id(action_id):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
@@ -75,13 +69,21 @@ def get_action_by_id(action_id):
     row = c.fetchone()
     conn.close()
     return row
-
 def build_context(limit=5):
     rows = get_recent_actions(limit)
     if not rows:
-        return "No previous actions."
-    
-    context = "Recent actions you performed:\n"
+        return ""
+
+    # Compact single-line summary — just enough for the model to resolve
+    # follow-up pronouns ("same thing", "that path", "again") without
+    # bloating the prompt with full results or timestamps.
+    # Format: [action:path, action:path, ...]  most recent last.
+    entries = []
     for row in reversed(rows):
-        context += f"- [{row[1]}] User asked: '{row[2]}' → {row[3]} | {row[4]} on {row[5]} | status: {row[8]}\n"
-    return context
+        action = row[4] or ""
+        path = row[5] or ""
+        # Shorten path to basename only to save tokens
+        short_path = os.path.basename(path.rstrip("/")) or path
+        entries.append(f"{action}:{short_path}" if short_path else action)
+
+    return f"[recent: {', '.join(entries)}]"
