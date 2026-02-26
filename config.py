@@ -47,9 +47,9 @@ def anomaly_poll_interval():
     return get("anomaly", "poll_interval", 60)
 def anomaly_thresholds():
     defaults = {
-        "cpu_percent":   1.0,
-        "ram_percent":   1.0,
-        "disk_percent":  1.0,
+        "cpu_percent":   85.0,
+        "ram_percent":   85.0,
+        "disk_percent":  90.0,
         "load_per_core": 2.0,
     }
     configured = get("anomaly", "thresholds", {}) or {}

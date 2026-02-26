@@ -133,7 +133,11 @@ Output: {"action":"top_processes","path":"","parameters":{"sort_by":"cpu"},"task
 ALLOWED_ACTIONS = {
     "file-classification": ["list", "open_file", "move", "rename", "mkdir"],
     "system-monitor": ["read_proc", "disk_usage", "top_processes", "notify"],
-    "browser-control": ["open_url"]
+    "browser-control": ["open_url"],
+    "monitoring": ["notify", "read_proc", "disk_usage", "top_processes"],  # ← add
+    "diagnose": ["notify", "diagnose", "top_processes", "read_proc", "disk_usage"],       # ← add
+    "chat": ["chat", "notify"],                                              # ← add
+    "info": ["info", "notify"],                                              # ← add
 }
 
 BLOCKED_ACTIONS = [

@@ -261,11 +261,14 @@ def handle_message(data):
         return
 
     # Anomaly scan — check first before intent classifier so it never misroutes
+    
     anomaly_triggers = [
         'check for anomal', 'scan system', 'scan for anomal',
         'any anomal', 'system health', 'health check', 'diagnose system',
-        'anything wrong', 'system status', 'check system'
+        'anything wrong', 'system status', 'check system',
+        'check anomaly', 'anomaly check', 'scan anomaly',  # ← add
     ]
+
     if any(t in user_input.lower() for t in anomaly_triggers):
         handle_scan_anomalies()
         return
