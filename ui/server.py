@@ -242,7 +242,7 @@ def handle_message(data):
 
     emit('response', {'type': 'thinking', 'text': '...'})
 
-    # History — intercept before intent classifier so it reads from DB not model memory
+# History — intercept before intent classifier so it reads from DB not model memory
     if user_input.lower() in ['history', 'show history', 'what have you done', 'recent actions']:
         rows = get_recent_actions(10)
         if not rows:
@@ -473,5 +473,5 @@ def start_watcher():
 
 if __name__ == '__main__':
     start_watcher()
-    start_daemon()
+    #start_daemon()
     socketio.run(app, host=cfg.ui_host(), port=cfg.ui_port(), debug=False)
