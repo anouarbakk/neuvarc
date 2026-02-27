@@ -4,12 +4,9 @@ anomaly/daemon.py — Background monitoring daemon.
 Runs in a thread inside server.py, polls at a configurable interval,
 and emits anomaly events to the UI via socketio.
 
-Locking strategy:
-- _scan_lock ensures only one scan (daemon or on-demand) runs at a time.
-- _pause_event lets run_scan_once() signal the daemon to skip its next poll.
-- This prevents Ollama request contention which caused UI hangs.
+Fix: _scan_lock ensures daemon and run_scan_once() never call detect_anomalies()
+simultaneously, which caused Ollama request contention and UI hangs.
 """
-
 import time
 import threading
 import os
@@ -21,25 +18,23 @@ from anomaly.db import log_anomaly, init_anomaly_db
 
 POLL_INTERVAL = cfg.anomaly_poll_interval()
 ALERT_SEVERITIES = {"high", "critical"}
-DEDUP_WINDOW = 300  # seconds
+DEDUP_WINDOW = 300
 
 _seen_anomalies: dict = {}
 _socketio = None
 _running = False
 _scan_lock = threading.Lock()
-_pause_event = threading.Event()   # set = daemon should skip current cycle
 _dedup_lock = threading.Lock()
+_pause_event = threading.Event()
 
 
 def init_daemon(socketio_instance):
-    """Call this from server.py after socketio is created."""
     global _socketio
     _socketio = socketio_instance
     init_anomaly_db()
 
 
 def _should_alert(title: str) -> bool:
-    """Suppress re-alerting the same anomaly within DEDUP_WINDOW."""
     now = time.time()
     with _dedup_lock:
         last = _seen_anomalies.get(title, 0)
@@ -49,8 +44,8 @@ def _should_alert(title: str) -> bool:
     return True
 
 
-def _process_reports(reports):
-    """Log reports to DB and emit high/critical ones to UI. Returns list of result dicts."""
+def _process_reports(reports, emit_to_ui=True):
+    """Log all reports to DB. Optionally emit high/critical to UI. Returns result dicts."""
     results = []
     for report in reports:
         anomaly_id = log_anomaly(
@@ -64,7 +59,7 @@ def _process_reports(reports):
         )
         results.append({"id": anomaly_id, **report.to_dict()})
 
-        if report.severity in ALERT_SEVERITIES and _should_alert(report.title):
+        if emit_to_ui and report.severity in ALERT_SEVERITIES and _should_alert(report.title):
             if _socketio:
                 _socketio.emit("anomaly", {
                     "id": anomaly_id,
@@ -81,32 +76,28 @@ def _process_reports(reports):
 
 def run_scan_once():
     """
-    On-demand scan triggered by user request.
-    Pauses the daemon, waits for any in-progress scan to finish,
-    then runs exclusively. Returns list of report dicts for server to emit.
+    On-demand scan triggered by user. Pauses daemon, waits for any
+    in-progress scan to finish, then runs exclusively.
+    Returns list of report dicts for server to emit.
     """
-    print("[anomaly] run_scan_once: requesting lock")
-    _pause_event.set()  # tell daemon to skip its next cycle
+    _pause_event.set()
     try:
         with _scan_lock:
-            print("[anomaly] run_scan_once: lock acquired, scanning")
             reports = detect_anomalies()
-            print(f"[anomaly] run_scan_once: got {len(reports)} reports")
-            return _process_reports(reports)
+            return _process_reports(reports, emit_to_ui=False)
     except Exception as e:
         print(f"[anomaly] run_scan_once error: {e}")
         return []
     finally:
-        _pause_event.clear()  # resume daemon
-        print("[anomaly] run_scan_once: lock released")
+        _pause_event.clear()
 
 
 def _daemon_loop():
     global _running
     print(f"[anomaly daemon] started — polling every {POLL_INTERVAL}s")
 
-    # Initial delay before first scan
-    for _ in range(int(POLL_INTERVAL)):
+    # Initial sleep so startup doesn't compete with server init
+    for _ in range(min(30, int(POLL_INTERVAL))):
         if not _running:
             return
         time.sleep(1)
@@ -115,23 +106,24 @@ def _daemon_loop():
         if not _pause_event.is_set():
             if _scan_lock.acquire(blocking=False):
                 try:
-                    print("[anomaly daemon] running background scan")
                     reports = detect_anomalies()
                     _process_reports(reports, emit_to_ui=True)
-                    print(f"[anomaly daemon] background scan done — {len(reports)} reports")
                 except Exception as e:
                     print(f"[anomaly daemon] scan error: {e}")
                 finally:
                     _scan_lock.release()
+            else:
+                print("[anomaly daemon] skipping — scan already running")
 
-        # Always sleep full interval between scans
         for _ in range(int(POLL_INTERVAL)):
             if not _running:
                 return
             time.sleep(1)
 
+    print("[anomaly daemon] stopped")
+
+
 def start_daemon():
-    """Start the background monitoring thread."""
     global _running
     _running = True
     t = threading.Thread(target=_daemon_loop, daemon=True)

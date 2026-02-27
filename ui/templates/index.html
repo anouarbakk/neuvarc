@@ -192,7 +192,6 @@
 
   .confirm-box .confirm-text { color: var(--warn); }
 
-  /* File choice box — same structure as confirm but accent-coloured */
   .file-choice-box {
     background: var(--surface);
     border: 1px solid var(--accent);
@@ -204,16 +203,8 @@
     font-size: 13px;
   }
 
-  .file-choice-box .choice-text {
-    color: var(--accent);
-  }
-
-  .file-choice-box .choice-filename {
-    color: var(--text);
-    font-size: 12px;
-    color: var(--muted);
-    margin-top: 2px;
-  }
+  .file-choice-box .choice-text { color: var(--accent); }
+  .file-choice-box .choice-filename { color: var(--muted); font-size: 12px; margin-top: 2px; }
 
   .confirm-actions {
     display: flex;
@@ -231,34 +222,13 @@
     transition: all 0.15s;
   }
 
-  .btn-confirm {
-    background: var(--success);
-    color: white;
-  }
-
+  .btn-confirm { background: var(--success); color: white; }
   .btn-confirm:hover { filter: brightness(1.1); transform: translateY(-1px); }
-
-  .btn-accent {
-    background: var(--accent);
-    color: var(--bg);
-  }
-
+  .btn-accent { background: var(--accent); color: var(--bg); }
   .btn-accent:hover { filter: brightness(1.1); transform: translateY(-1px); }
-
-  .btn-secondary {
-    background: rgba(124,58,237,0.2);
-    color: #a78bfa;
-    border: 1px solid rgba(124,58,237,0.4);
-  }
-
+  .btn-secondary { background: rgba(124,58,237,0.2); color: #a78bfa; border: 1px solid rgba(124,58,237,0.4); }
   .btn-secondary:hover { background: rgba(124,58,237,0.3); transform: translateY(-1px); }
-
-  .btn-cancel {
-    background: transparent;
-    color: var(--muted);
-    border: 1px solid var(--border);
-  }
-
+  .btn-cancel { background: transparent; color: var(--muted); border: 1px solid var(--border); }
   .btn-cancel:hover { color: var(--text); border-color: var(--muted); }
 
   .input-area {
@@ -360,7 +330,6 @@
     background: rgba(0,229,255,0.05);
   }
 
-  /* ── Anomaly cards ─────────────────────────────────────────────────────── */
   .anomaly-card {
     background: var(--surface);
     border-radius: 12px;
@@ -377,11 +346,7 @@
   .anomaly-card.severity-critical { border-left-color: var(--error); }
   .anomaly-card.severity-low      { border-left-color: var(--success); }
 
-  .anomaly-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
+  .anomaly-header { display: flex; align-items: center; gap: 10px; }
 
   .anomaly-badge {
     padding: 2px 10px;
@@ -397,37 +362,11 @@
   .badge-high     { background: rgba(249,115,22,0.15);  color: #f97316; }
   .badge-critical { background: rgba(239,68,68,0.15);   color: var(--error); }
 
-  .anomaly-source {
-    font-size: 10px;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 1px;
-  }
-
-  .anomaly-title {
-    font-weight: 600;
-    color: var(--text);
-    font-size: 13px;
-  }
-
-  .anomaly-section {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .anomaly-label {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
-    color: var(--muted);
-  }
-
-  .anomaly-content {
-    font-size: 12px;
-    color: var(--text);
-    line-height: 1.5;
-  }
+  .anomaly-source { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .anomaly-title  { font-weight: 600; color: var(--text); font-size: 13px; }
+  .anomaly-section { display: flex; flex-direction: column; gap: 2px; }
+  .anomaly-label  { font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--muted); }
+  .anomaly-content { font-size: 12px; color: var(--text); line-height: 1.5; }
 
   .anomaly-fix {
     background: rgba(0,229,255,0.04);
@@ -436,15 +375,8 @@
     padding: 10px 12px;
   }
 
-  .anomaly-fix .anomaly-content {
-    color: var(--accent);
-  }
-
-  .anomaly-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 4px;
-  }
+  .anomaly-fix .anomaly-content { color: var(--accent); }
+  .anomaly-actions { display: flex; gap: 8px; margin-top: 4px; }
 
   .btn-fix {
     background: linear-gradient(135deg, #f97316, var(--error));
@@ -659,35 +591,27 @@
           <span class="anomaly-source">${data.source}</span>
         </div>
         <div class="anomaly-title">⚠️ ${escapeHtml(data.title)}</div>
-
         <div class="anomaly-section">
           <div class="anomaly-label">Explanation</div>
           <div class="anomaly-content">${escapeHtml(data.explanation)}</div>
         </div>
-
         <div class="anomaly-section">
           <div class="anomaly-label">Impact</div>
           <div class="anomaly-content">${escapeHtml(data.impact)}</div>
         </div>
-
         <div class="anomaly-section anomaly-fix">
           <div class="anomaly-label">Proposed Fix</div>
           <div class="anomaly-content">${escapeHtml(data.fix_summary)}</div>
         </div>
-
         ${hasFix ? `
         <div class="anomaly-actions">
           <button class="btn btn-fix" onclick="handleAnomalyFix(${data.id}, ${JSON.stringify(data.fix_action).replace(/"/g, '&quot;')}, this)">
             ⚡ Execute Fix
           </button>
-          <button class="btn btn-dismiss" onclick="dismissAnomaly(${data.id}, this)">
-            Dismiss
-          </button>
+          <button class="btn btn-dismiss" onclick="dismissAnomaly(${data.id}, this)">Dismiss</button>
         </div>` : `
         <div class="anomaly-actions">
-          <button class="btn btn-dismiss" onclick="dismissAnomaly(${data.id}, this)">
-            Dismiss
-          </button>
+          <button class="btn btn-dismiss" onclick="dismissAnomaly(${data.id}, this)">Dismiss</button>
         </div>`}
       </div>
       <div class="meta">${new Date().toLocaleTimeString()}</div>
@@ -699,10 +623,7 @@
   function handleAnomalyFix(anomalyId, fixAction, btn) {
     btn.disabled = true;
     btn.textContent = '⏳ Executing...';
-    socket.emit('anomaly_action', {
-      anomaly_id: anomalyId,
-      fix_action: fixAction
-    });
+    socket.emit('anomaly_action', { anomaly_id: anomalyId, fix_action: fixAction });
   }
 
   function dismissAnomaly(anomalyId, btn) {
@@ -716,7 +637,6 @@
   }
 
   function addFileChoice(data) {
-    const filename = data.path.split('/').pop();
     const div = document.createElement('div');
     div.className = 'message system';
     div.id = 'fileChoiceBox';
@@ -738,27 +658,25 @@
   function handleFileChoice(choice) {
     document.getElementById('fileChoiceBox')?.remove();
     if (!pendingFileChoice) return;
-    const { path, parsed, original } = pendingFileChoice;
+    const { path, task_id, params, original } = pendingFileChoice;
     pendingFileChoice = null;
-
     if (choice === 'view') {
       socket.emit('open_file_view', { path });
     } else if (choice === 'launch') {
-      socket.emit('open_file_launch', { path, parsed, original });
+      socket.emit('open_file_launch', { path, task_id, params, original });
     }
-    // cancel: do nothing
   }
 
   function handleConfirm(confirmed) {
     document.getElementById('confirmBox')?.remove();
-    if (pendingConfirm) {
-      socket.emit('confirm', {
-        confirmed,
-        parsed: pendingConfirm.parsed,
-        original: pendingConfirm.text
-      });
-      pendingConfirm = null;
-    }
+    if (!pendingConfirm) return;
+    socket.emit('confirm', {
+      confirmed,
+      task_id: pendingConfirm.task_id,
+      params: pendingConfirm.params,
+      original: pendingConfirm.original
+    });
+    pendingConfirm = null;
   }
 
   function sendMessage() {
